@@ -51,3 +51,34 @@ One smoke-test run had a harness error in its own id-extraction
 step (wrong working directory), so get/provenance returned 404 in
 that run; the run was repeated correctly and both returned 200.
 No test was reported as passing without being executed.
+
+## Integration 1 — Synapse ↔ SAIL (1.1.0), verified 2026-11-29
+
+Suite: **28 passed, 0 failed** (run twice, same result).
+- 19 Genesis tests, unchanged.
+- 9 new tests (`tests/test_governance_decision.py`): a well-formed
+  GOVERNANCE_DECISION event is accepted through the existing append
+  path and retrievable by id with hash, previous hash, sequence and
+  schema version (hash recomputed with an independent canonical
+  implementation); missing field → 422 VALIDATION_FAILED with the
+  contract §6 error envelope and nothing appended; bad decision
+  value → 422 EVIDENCE_INVALID; client-supplied event_hash → 422
+  EVIDENCE_INVALID; contract_version 2.0 → 422
+  VERSION_UNSUPPORTED; decision_id not equal to the append event_id
+  → 422 VALIDATION_FAILED; duplicate event id → 409 with one event
+  stored; ordinary NOTE events unaffected; health reports version
+  1.1.0, contract_version 1.0, and both payload schemas.
+
+## Live smoke test — Integration 1 (separate from pytest)
+
+Both services started with temporary databases (Synapse on
+127.0.0.1:8000, SAIL on 127.0.0.1:8002, SAIL pointed at Synapse
+via SYNAPSE_BASE_URL), then stopped: health 200 on both
+(Synapse 1.1.0 / contract 1.0; SAIL 1.1.0 / contract 1.0 /
+synapse_adapter INTEGRATED); approval created as agent:muse,
+approved as human:sean, lease issued; evaluate → APPROVED with
+synapse_recorded=true, synapse_evidence_status VERIFIED; the
+Synapse event (GOVERNANCE_DECISION, sequence 1) fetched by id,
+hash recomputed and matching, payload decision APPROVED with the
+correct lease id; chain verify valid=true, verified_events 1.
+No servers left running.

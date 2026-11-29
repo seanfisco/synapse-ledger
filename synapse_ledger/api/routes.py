@@ -1,7 +1,10 @@
-"""FastAPI routes for Synapse Ledger 1.0.0 Genesis.
+"""FastAPI routes for Synapse Ledger 1.1.0 (Integration 1).
 
 Append requires an API key. Reads require an API key except /health.
 No endpoint deletes or rewrites an event. Corrections are new events.
+GOVERNANCE_DECISION events (SAIL decisions, payload schema
+"governance.decision/1.0") are validated on append and rejected with
+a contract §6 error envelope when malformed.
 """
 from __future__ import annotations
 
@@ -19,7 +22,13 @@ from ..security.signatures import SigningKeyRegistry
 from ..storage.database import DuplicateEventError, SequenceCollisionError
 from ..storage.sqlite_store import SQLiteStore
 from ..verification.chain_verifier import LedgerVerifier
+from ..verification.governance import validate_governance_decision
 from ..verification.integrity_report import integrity_report
+from .errors import IntegrationError, integration_error_response
+
+SERVICE_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.0"
+PAYLOAD_SCHEMAS = ["ledger.event/1.0", "governance.decision/1.0"]
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent.parent / "data" / "synapse.db"
 signing = SigningKeyRegistry()
@@ -32,10 +41,14 @@ def get_store() -> SQLiteStore:
 
 
 def create_app(store: SQLiteStore | None = None) -> FastAPI:
-    app = FastAPI(title="Synapse Ledger", version="1.0.0",
-                  description="Append-only, cryptographically verifiable event ledger — Genesis")
+    app = FastAPI(title="Synapse Ledger", version=SERVICE_VERSION,
+                  description="Append-only, cryptographically verifiable event ledger — 1.1.0 (Integration 1: SAIL governance decisions recorded)")
     _store = store or get_store()
     app.state.store = _store
+
+    @app.exception_handler(IntegrationError)
+    async def integration_error_handler(request, exc: IntegrationError):
+        return integration_error_response(exc)
 
     async def require_key(x_api_key: Optional[str] = Header(default=None)):
         if not check_api_key(x_api_key):
@@ -46,7 +59,9 @@ def create_app(store: SQLiteStore | None = None) -> FastAPI:
         events = _store.list_events(limit=10_000)
         verification = verifier.verify_chain(events)
         latest = _store.latest()
-        return {"service": "synapse-ledger", "version": "1.0.0",
+        return {"service": "synapse-ledger", "version": SERVICE_VERSION,
+                "contract_version": CONTRACT_VERSION,
+                "payload_schemas": PAYLOAD_SCHEMAS,
                 "schema_version": "1.0", "mode": "APPEND_ONLY",
                 "storage": "sqlite-wal", "postgres": "NOT_CONNECTED",
                 "event_count": len(events),
@@ -59,6 +74,15 @@ def create_app(store: SQLiteStore | None = None) -> FastAPI:
         auth = authorize_append(x_api_key, body.actor_id)
         if not auth["authorized"]:
             raise HTTPException(status_code=401, detail=auth["reason"])
+        if body.event_type == "GOVERNANCE_DECISION":
+            problems = validate_governance_decision(
+                body.payload, event_id=str(body.event_id) if body.event_id else None)
+            if problems:
+                first = problems[0]
+                raise IntegrationError(
+                    first["code"], first["message"], status=422,
+                    detail={"problems": problems,
+                            "payload_schema": "governance.decision/1.0"})
         try:
             event = _store.append(body)
         except DuplicateEventError as exc:
@@ -110,7 +134,8 @@ def create_app(store: SQLiteStore | None = None) -> FastAPI:
 
     @app.get("/")
     async def root():
-        return {"service": "synapse-ledger", "version": "1.0.0",
+        return {"service": "synapse-ledger", "version": SERVICE_VERSION,
+                "contract_version": CONTRACT_VERSION,
                 "health": "/api/v1/ledger/health"}
 
     return app
