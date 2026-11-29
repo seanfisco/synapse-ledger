@@ -1,0 +1,26 @@
+# Synapse Ledger — docker-compose.yml (documented, NOT run)
+
+# Docker was not available in the build environment, so this file
+# was NOT executed or verified. It is a deployment template for a
+# host that has Docker. PostgreSQL is the target database for a
+# production deployment; the Genesis code runs on SQLite and the
+# Postgres store is a stub until a server is configured.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: synapse_ledger
+      POSTGRES_USER: synapse
+      POSTGRES_PASSWORD: change-me
+    ports: ["5432:5432"]
+    volumes: [synapse-db:/var/lib/postgresql/data]
+  api:
+    build: .
+    environment:
+      SYNAPSE_API_KEY: change-me-before-any-non-local-use
+      SYNAPSE_SIGNING_KEY: change-me-before-any-non-local-use
+      DATABASE_URL: postgresql://synapse:change-me@db:5432/synapse_ledger
+    ports: ["8000:8000"]
+    depends_on: [db]
+volumes:
+  synapse-db:
